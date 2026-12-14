@@ -9,6 +9,8 @@
 [![HF Dataset](https://img.shields.io/badge/🤗%20Dataset-darren0301/schema--action-yellow)](https://huggingface.co/datasets/darren0301/schema-action)
 [![Model: Llama 3.2 3B](https://img.shields.io/badge/model-Llama%203.2%203B-orange)](https://huggingface.co/meta-llama/Llama-3.2-3B-Instruct)
 
+![Schema-Action-Querying: question to answer in five stages](assets/hero.png)
+
 ---
 
 ## 🎯 Why This Matters
@@ -191,8 +193,6 @@ erDiagram
 ## 🏗️ System Architecture
 
 Unlike traditional querying systems that use vector search, we employ a **code-first agentic architecture**:
-
-![Architecture diagram](assets/archetecture_diagram.jpg)
 
 The same flow as implemented in `SchemaActionRAGSystem.process_query`:
 

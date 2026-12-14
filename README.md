@@ -97,7 +97,6 @@ python schema_action_querying.py \
 ```
 You: How many customers are homeowners?
 Assistant: There are 8,658 customers who are homeowners.
-(Time: 5.2s | Confidence: 0.95)
 
 You: Who are the top 5 customers by annual income?
 Assistant: Here are the top 5 customers by annual income:
@@ -106,32 +105,86 @@ Assistant: Here are the top 5 customers by annual income:
 3. Ruben Torres - $160,000
 4. Christy Zhu - $160,000
 5. Elizabeth Johnson - $150,000
-(Time: 6.8s | Confidence: 0.92)
 
 You: Is there an order from customer 11000 for product 344?
 Assistant: Yes, customer 11000 has placed an order for product 344.
-(Time: 7.1s | Confidence: 0.98)
 ```
 
 ### Dataset 2: Travel Booking
 ```
 You: What is the age of Wilma Mcinnis?
 Assistant: Wilma Mcinnis is 37 years old.
-(Time: 4.9s | Confidence: 0.97)
 
 You: Which 10 flights have the shortest duration?
 Assistant: Here are the 10 flights with the shortest duration:
 1. São Paulo (SP) to Brasilia (DF) - 0.92 hours
 2. Recife (PE) to Salvador (BH) - 1.08 hours
 ...
-(Time: 8.3s | Confidence: 0.93)
 
 You: How many flights were 'economic' class?
 Assistant: There were 1,247 economic class flights.
-(Time: 5.6s | Confidence: 0.96)
 ```
 
+Transcripts above are illustrative of the answer format. Latency depends on hardware, and the `confidence` field returned by `process_query` is a simple heuristic (0.8 when the query returns rows, 0.4 when empty), not a calibrated score.
+
 See [`examples/example_queries.md`](examples/example_queries.md) for 40+ more examples.
+
+---
+
+### Dataset schemas and join configuration
+
+Keys and join rules below are taken from each dataset's `metadata.json` and `join_config.json` (only key columns are shown; join type in brackets).
+
+**Adventure Works**
+
+```mermaid
+erDiagram
+    customers {
+        col CustomerKey PK
+    }
+    sales_2015 {
+        col OrderNumber PK
+        col ProductKey FK
+        col CustomerKey FK
+        col TerritoryKey FK
+    }
+    sales_2017 {
+        col OrderNumber PK
+        col ProductKey FK
+        col CustomerKey FK
+        col TerritoryKey FK
+    }
+    returns {
+        col ProductKey FK
+        col TerritoryKey FK
+    }
+    customers ||--o{ sales_2015 : "CustomerKey (inner)"
+    customers ||--o{ sales_2017 : "CustomerKey (inner)"
+    sales_2015 }o--o{ returns : "ProductKey (left)"
+    sales_2017 }o--o{ returns : "ProductKey (left)"
+    sales_2015 }o--o{ sales_2017 : "CustomerKey (outer)"
+```
+
+**Travel booking**
+
+```mermaid
+erDiagram
+    users {
+        col code PK
+    }
+    flights {
+        col userCode FK
+        col travelCode
+    }
+    hotels {
+        col userCode FK
+        col travelCode
+    }
+    users ||--o{ flights : "code = userCode (inner)"
+    users ||--o{ hotels : "code = userCode (inner)"
+    flights }o--o{ hotels : "travelCode (inner)"
+    flights }o--o{ hotels : "userCode (outer)"
+```
 
 ---
 
@@ -141,49 +194,27 @@ Unlike traditional querying systems that use vector search, we employ a **code-f
 
 ![Architecture diagram](assets/archetecture_diagram.jpg)
 
-The same flow, stage by stage:
+The same flow as implemented in `SchemaActionRAGSystem.process_query`:
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│  User Query: "How many customers are homeowners?"           │
-└─────────────────────┬───────────────────────────────────────┘
-                      │
-        ┌─────────────▼─────────────┐
-        │  Stage 1: Table Selector  │ ← 3B Model (semantic matching)
-        │  Selected: customers.csv  │
-        └─────────────┬─────────────┘
-                      │
-        ┌─────────────▼──────────────┐
-        │ Stage 2A: Column Identifier│ ← 3B Model (schema analysis)
-        │ Filter: HomeOwner          │
-        └─────────────┬──────────────┘
-                      │
-        ┌─────────────▼──────────────┐
-        │ Stage 2B: Intent Classifier│ ← 3B Model (task routing)
-        │ Task: COUNT                │
-        └─────────────┬──────────────┘
-                      │
-        ┌─────────────▼──────────────┐
-        │ Stage 3: Value Normalizer  │ ← 3B Model + Code
-        │ Normalized: HomeOwner='Y'  │
-        └─────────────┬──────────────┘
-                      │
-        ┌─────────────▼──────────────┐
-        │  Stage 4: Execution Engine │ ← Pure Code (pandas operations)
-        │  Count: 8,658              │
-        └─────────────┬──────────────┘
-                      │
-        ┌─────────────▼──────────────┐
-        │ Stage 5: Response Synthesis│ ← 3B Model (natural language)
-        │ "There are 8,658..."       │
-        └────────────────────────────┘
+```mermaid
+flowchart TD
+    Q(["User query<br/>e.g. How many customers are homeowners?"]) --> T["Table selector (3B model)<br/>choose CSV files from metadata"]
+    T --> K{"Task type<br/>heuristic: 'how many' / 'count the' = COUNT<br/>otherwise 3B classifier: SORT, COUNT or FILTER"}
+    K -- "FILTER" --> CI["Column identifier (3B model)<br/>which columns the query refers to"]
+    K -- "COUNT / SORT" --> P
+    CI --> P["Action planner<br/>builds a structured action command"]
+    P --> NV["Value normalizer (3B model + code)<br/>map the wording to real column values"]
+    NV --> X["Execution engine (pure pandas)<br/>deterministic count / sort / filter actions"]
+    P -- "no clear plan" --> FB(["Fallback message:<br/>could not form a clear plan"])
+    X --> S["Response synthesis (3B model)<br/>natural-language answer from the result table"]
+    S --> A(["Answer"])
 ```
 
 ### Three Core Design Principles
 
 1. **Task Specialization**: Each 3B model handles ONE focused micro-task (e.g., "Is this a COUNT or FILTER?")
 2. **Code-First Determinism**: AI handles semantic understanding; code ensures precise execution
-3. **Dynamic Planning**: Schema can be logically transformed based on query complexity
+3. **Query Routing**: A planner routes each query to a COUNT, SORT or FILTER builder; if no clear plan can be formed it says so instead of guessing
 
 ---
 
@@ -406,38 +437,40 @@ No formal benchmark has been run for this project yet, so **no accuracy figure i
 | **Cached Query** | < 1s | < 1s | 2-3s |
 | **Recommended GPU** | RTX 3060, T4 | GTX 1650, RTX 2060 | N/A |
 
+These are rough, hardware-dependent estimates; the repository does not include a benchmark script that reproduces them.
+
 ---
 
 ## 🛠️ Advanced Features
 
 ### LRU Caching System
 
-All AI decisions are cached automatically:
-```python
-# First query (processes everything)
-"How many customers are homeowners?" → 8.2s
+Model calls are cached in an in-memory LRU cache (`LRUCache`, default 1,000 entries). The key is an MD5 hash of the model name, the step name and the **lower-cased, stripped prompt**, so the match is exact (case and surrounding whitespace are ignored); paraphrased questions are not matched.
 
-# Second identical query (cache hit)
-"How many customers are homeowners?" → 0.3s  # 27× faster!
-
-# Semantically similar query (cache hit)
-"How many customers own homes?" → 0.3s  # Smart matching!
+```mermaid
+sequenceDiagram
+    participant S as Pipeline stage
+    participant C as LRUCache
+    participant M as Llama 3B
+    S->>C: get(model, prompt, step)
+    alt same prompt seen before
+        C-->>S: cached output (entry moves to most-recent)
+    else new prompt
+        S->>M: generate(prompt)
+        M-->>S: output
+        S->>C: set(model, prompt, step, output)
+        Note over C: oldest entry evicted when over max_size
+    end
 ```
 
-### Dynamic Schema Transformation
+Hit rate and cache size are exposed through `LRUCache.stats()`.
 
-For date range queries, the system automatically splits date columns:
-```
-User: "How many orders in October 2019?"
+### Date Handling
 
-System automatically creates:
-OrderDate → OrderDate_year, OrderDate_month, OrderDate_day
+Date filters are applied on parsed datetime columns rather than by string matching:
 
-Precise execution:
-df[(df['OrderDate_year'] == 2019) & (df['OrderDate_month'] == 10)]
-```
-
-No fuzzy string matching—exact type-safe filtering!
+- A year in the query (e.g. `2019`) is matched with `column.dt.year == 2019`.
+- A full date is normalized to `YYYY-MM-DD` and matched with `column.dt.date == target_date`.
 
 ### Automatic Type Detection
 

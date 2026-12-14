@@ -1,8 +1,8 @@
 # Schema-Action-Querying 🔍
 
-> **First multi-table Text-to-Action system powered by small language models (3B params)**
+> **A multi-table Text-to-Action system powered by small language models (3B params)**
 >
-> Query Excel/CSV files with good accuracy using only 3B models—no GPT-4, no database setup needed.
+> Query Excel/CSV files in natural language using only 3B models—no GPT-4-class API, no database setup needed.
 
 [![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-green.svg)](https://opensource.org/licenses/Apache-2.0)
@@ -14,13 +14,13 @@
 ## 🎯 Why This Matters
 
 **Current Limitations of Text-to-SQL Systems:**
-- ❌ Require large models (20B+ parameters like GPT-4, Claude)
+- ❌ Typically rely on large hosted models (GPT-4-class APIs)
 - ❌ Need complex database setup (PostgreSQL, MySQL)
 - ❌ Single-table only or manual JOIN configuration
 - ❌ Expensive API costs for production use
 
 **Our Solution:** 
-- ✅ **3B model** achieves good accuracy on multi-table queries
+- ✅ **3B model** handles multi-table COUNT, FILTER, SORT and JOIN queries
 - ✅ **Zero database setup**: Point directly to Excel/CSV files
 - ✅ **Auto-JOIN**: Automatically merges related tables via metadata
 - ✅ **Domain-agnostic**: Works across e-commerce, travel, finance, etc.
@@ -138,6 +138,11 @@ See [`examples/example_queries.md`](examples/example_queries.md) for 40+ more ex
 ## 🏗️ System Architecture
 
 Unlike traditional querying systems that use vector search, we employ a **code-first agentic architecture**:
+
+![Architecture diagram](assets/archetecture_diagram.jpg)
+
+The same flow, stage by stage:
+
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │  User Query: "How many customers are homeowners?"           │
@@ -354,7 +359,7 @@ self.model_3b = AutoModelForCausalLM.from_pretrained(
 )
 ```
 
-**Tested Alternative Models:**
+**Alternative models** (informal impressions from trying them, not benchmarked):
 
 | Model | Size | VRAM | Performance | Notes |
 |-------|------|------|-------------|-------|
@@ -363,7 +368,7 @@ self.model_3b = AutoModelForCausalLM.from_pretrained(
 | `microsoft/Phi-3-mini-4k-instruct` | 3.8B | 8GB (4GB w/ 4-bit) | ⭐⭐⭐⭐ | Good alternative, longer context |
 | `google/gemma-2b-it` | 2B | 5GB (3GB w/ 4-bit) | ⭐⭐⭐ | Lower memory but reduced accuracy |
 
-**Performance Notes:**
+**Performance notes (informal, not benchmarked):**
 - ✅ **3B+ models**: good accuracy (recommended)
 - ⚠️ **2B models**: low accuracy (acceptable for simple queries)
 - ❌ **< 2B models**: Not recommended 
@@ -383,18 +388,13 @@ self.model_3b = AutoModelForCausalLM.from_pretrained(
 
 ## 📊 Performance Benchmarks
 
-### Accuracy Comparison
+### Accuracy
 
-| Approach | Model Size | Accuracy | Setup Time |
-|----------|-----------|----------|------------|
-| GPT-4 Text-to-SQL | 1.7T params | 85% | Database required |
-| LlamaIndex (70B) | 70B params | 82% | Database required |
-| **Schema-Action-Querying** | **3B params** | **80+%** | **10 minutes** |
+No formal benchmark has been run for this project yet, so **no accuracy figure is claimed here**. The example queries above show typical outputs on the two sample datasets, and [`examples/example_queries.md`](examples/example_queries.md) lists more. A reproducible evaluation (a fixed question set with independently computed answers, scored strictly) is the next planned addition.
 
-**Why Small Models Work:**
-- Task decomposition: Each 3B model solves ONE simple problem
-- Code-constrained execution: Deterministic pandas operations (no hallucination)
-- Result: GPT-4 accuracy at **560× smaller size**
+**Why the design suits small models (design rationale, not a measured result):**
+- Task decomposition: each 3B-model call solves one narrow, enumerable micro-task
+- Code-constrained execution: the final operation is a deterministic pandas action, so the model never computes or writes the answer values itself
 
 ### Speed & Memory
 
@@ -548,18 +548,25 @@ nvidia-smi  # Should show model loaded, ~90%+ GPU usage during query
 
 ---
 
+## Status and limitations
+
+- Research prototype: the implementation is a single Python file (about 3,150 lines) and has no automated test suite or published benchmark yet.
+- AGGREGATE and GROUP BY operations are not supported yet (see the query-type table above).
+
+---
+
 ## 🗺️ Roadmap
 
 - [x] Core COUNT/FILTER/SORT operations
 - [x] Multi-table auto-join
 - [x] Dynamic date schema transformation
 - [x] LRU caching for repeated queries
-- [ ] **v0.2.0** (Q1 2025)
+- [ ] **v0.2.0** (planned)
   - [ ] AGGREGATE operations (SUM, AVG, GROUP BY)
   - [ ] PostgreSQL/MySQL connector
   - [ ] Streaming response for large results
   - [ ] Web UI (Gradio interface)
-- [ ] **v0.3.0** (Q2 2025)
+- [ ] **v0.3.0** (planned)
   - [ ] Multi-hop reasoning (e.g., "customers who bought X but not Y")
   - [ ] Explain mode (visualize decision process)
   - [ ] REST API server mode
@@ -605,7 +612,7 @@ If this work helps your research or project, please cite:
   year = {2024},
   publisher = {GitHub},
   url = {https://github.com/darrencxl0301/Schema-Action-Querying},
-  note = {Achieves good accuracy on multi-table queries with 3B models via code-first action planning}
+  note = {Multi-table text-to-action querying with 3B models via code-first action planning}
 }
 ```
 
